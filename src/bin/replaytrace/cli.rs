@@ -9,6 +9,11 @@ use std::{
     path::PathBuf, //
 };
 
+use crate::{
+    check_encode,
+    mp4, //
+};
+
 /// What `replaytrace --help` prints.
 pub(crate) const USAGE: &str = "\
 Usage: replaytrace <command>
@@ -24,6 +29,12 @@ const DEFAULT_SECONDS: u32 = 10;
 /// The longest `check-encode` records. The clip waits in memory until it is written, as it will
 /// in the recorder, and ten minutes take 3.4 GB at the highest bitrate.
 const MAX_SECONDS: u32 = 600;
+// The file writer stops at a 32-bit box size, just under 4 GiB. A limit beyond what fits in one
+// has to come with a writer for larger files.
+const _: () = assert!(
+    check_encode::clip_bytes(MAX_SECONDS) <= mp4::MAX_SAMPLE_BYTES,
+    "the longest clip does not fit in an MP4 file as `mp4` writes it"
+);
 /// Where `check-encode` writes when not told: a file in the current directory.
 const DEFAULT_OUT: &str = "replaytrace-check.mp4";
 

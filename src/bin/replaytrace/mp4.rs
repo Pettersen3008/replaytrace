@@ -7,8 +7,8 @@
 //! size is known. A player can then start as soon as it has the head of the file.
 //!
 //! All samples sit in one chunk right behind the `mdat` header. The file then has a single chunk
-//! offset, which is small, so the 64-bit offset table (`co64`) is never needed. A clip of more
-//! than 4 GiB needs a 64-bit size on `mdat` itself, which it gets.
+//! offset, which is small, so the 64-bit offset table (`co64`) is never needed. The size of `mdat`
+//! is a 32-bit one, which limits a file to the [`MAX_SAMPLE_BYTES`] the longest clip stays under.
 //!
 //! Box layouts are those of ISO/IEC 14496-12:2015, the ISO base media file format, which the
 //! comments call part 12. What is specific to H.264 is from ISO/IEC 14496-15:2017, part 15.
@@ -38,11 +38,11 @@ const NANOS_PER_SECOND: u128 = 1_000_000_000;
 /// Size of the `size` field that starts a box (part 12 clause 4.2).
 const SIZE_FIELD: usize = 4;
 /// Size of a box header: `size` and `type` (part 12 clause 4.2).
-const BOX_HEADER: u64 = 8;
-/// The `size` that says a 64-bit `largesize` follows the type (part 12 clause 4.2).
-const SIZE_IS_LARGE: u32 = 1;
-/// Size of a box header with a `largesize`.
-const LARGE_BOX_HEADER: u64 = 16;
+const BOX_HEADER: usize = 8;
+/// The most bytes of samples a file holds: what fits in an `mdat` box with a 32-bit `size`
+/// (part 12 clause 4.2). More would take the 64-bit `largesize`, which this writer does not
+/// write and [`write`] refuses.
+pub(crate) const MAX_SAMPLE_BYTES: u64 = u32::MAX as u64 - BOX_HEADER as u64;
 
 /// `major_brand` and first compatible brand: the base format itself (part 12 annex E).
 const BRAND_ISOM: &[u8; 4] = b"isom";
@@ -243,11 +243,11 @@ pub(crate) fn write(track: &Track<'_>, out: &mut impl Write) -> io::Result<()> {
     })?;
 
     let (mut movie, chunk_offset_at) = movie(track, &timing)?;
-    let (data_header, data_header_size) = media_data_header(sample_bytes);
+    let data_header = media_data_header(sample_bytes)?;
 
     // The offset is counted from the start of the file (part 12 clause 8.7.5), and the samples
     // start right behind the header of `mdat`.
-    let chunk_offset = u32::try_from(file_type.len() + movie.len() + data_header_size)
+    let chunk_offset = u32::try_from(file_type.len() + movie.len() + data_header.len())
         .map_err(|_| invalid("the index is too large for a 32-bit chunk offset"))?;
     movie
         .get_mut(chunk_offset_at..chunk_offset_at + size_of::<u32>())
@@ -256,30 +256,21 @@ pub(crate) fn write(track: &Track<'_>, out: &mut impl Write) -> io::Result<()> {
 
     out.write_all(&file_type)?;
     out.write_all(&movie)?;
-    out.write_all(data_header.get(..data_header_size).unwrap_or_default())?;
+    out.write_all(&data_header)?;
     out.write_all(track.data)
 }
 
-/// Returns the header of an `mdat` box for `payload` bytes, and how many of its bytes are used.
-///
-/// The header grows to a 64-bit size when the box does not fit in 32 bits.
-fn media_data_header(payload: u64) -> ([u8; LARGE_BOX_HEADER as usize], usize) {
-    let mut header = [0; LARGE_BOX_HEADER as usize];
-    let (size, kind_and_large_size) = header.split_at_mut(SIZE_FIELD);
-    let (kind, large_size) = kind_and_large_size.split_at_mut(b"mdat".len());
-    kind.copy_from_slice(b"mdat");
+/// Returns the header of an `mdat` box for `payload` bytes of samples, or an error if they are
+/// more than [`MAX_SAMPLE_BYTES`].
+fn media_data_header(payload: u64) -> io::Result<[u8; BOX_HEADER]> {
+    let size = u32::try_from(payload + BOX_HEADER as u64)
+        .map_err(|_| invalid("the clip is larger than an MP4 box with a 32-bit size holds"))?;
 
-    match u32::try_from(payload + BOX_HEADER) {
-        Ok(box_size) => {
-            size.copy_from_slice(&box_size.to_be_bytes());
-            (header, BOX_HEADER as usize)
-        }
-        Err(_) => {
-            size.copy_from_slice(&SIZE_IS_LARGE.to_be_bytes());
-            large_size.copy_from_slice(&(payload + LARGE_BOX_HEADER).to_be_bytes());
-            (header, LARGE_BOX_HEADER as usize)
-        }
-    }
+    let mut header = [0; BOX_HEADER];
+    let (size_field, kind) = header.split_at_mut(SIZE_FIELD);
+    size_field.copy_from_slice(&size.to_be_bytes());
+    kind.copy_from_slice(b"mdat");
+    Ok(header)
 }
 
 /// Builds the `moov` box. Also returns where in it the chunk offset is, which is only known
@@ -765,13 +756,10 @@ mod tests {
     }
 
     #[test]
-    fn given_more_data_than_32_bits_count_when_its_header_is_built_then_the_size_is_64_bit() {
-        let payload = u64::from(u32::MAX);
+    fn given_more_samples_than_a_32_bit_box_holds_when_its_header_is_built_then_it_is_refused() {
+        let largest = media_data_header(MAX_SAMPLE_BYTES).unwrap();
 
-        let (header, used) = media_data_header(payload);
-
-        assert_eq!(used, 16);
-        assert_eq!(header[..8], [0, 0, 0, 1, b'm', b'd', b'a', b't']);
-        assert_eq!(header[8..], (payload + 16).to_be_bytes());
+        assert_eq!(largest, [0xFF, 0xFF, 0xFF, 0xFF, b'm', b'd', b'a', b't']);
+        assert!(media_data_header(MAX_SAMPLE_BYTES + 1).is_err());
     }
 }
