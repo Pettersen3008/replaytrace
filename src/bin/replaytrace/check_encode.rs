@@ -173,7 +173,7 @@ fn encode_to(seconds: u32, out: &Path) -> Result<(), Error> {
         sps: parameter_sets.sps,
         pps: parameter_sets.pps,
         samples: clip.samples(),
-        data: clip.bytes(),
+        data: &[clip.bytes()],
         end: frame_time(frame_count),
     };
     File::create(out)
