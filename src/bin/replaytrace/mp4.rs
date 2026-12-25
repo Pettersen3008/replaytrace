@@ -307,7 +307,7 @@ fn movie(track: &Track<'_>, timing: &Timing) -> io::Result<(Vec<u8>, usize)> {
 
 /// `mvhd`, part 12 clause 8.2.2.
 fn movie_header(out: &mut Vec<u8>, duration: u32) -> io::Result<()> {
-    full_box(out, b"mvhd", 0, 0, |out| {
+    full_box(out, b"mvhd", 0, |out| {
         put_u32(out, 0); // creation_time: not recorded
         put_u32(out, 0); // modification_time: not recorded
         put_u32(out, TIMESCALE);
@@ -330,7 +330,7 @@ fn movie_header(out: &mut Vec<u8>, duration: u32) -> io::Result<()> {
 
 /// `tkhd`, part 12 clause 8.3.2.
 fn track_header(out: &mut Vec<u8>, duration: u32) -> io::Result<()> {
-    full_box(out, b"tkhd", 0, TRACK_ENABLED_IN_MOVIE, |out| {
+    full_box(out, b"tkhd", TRACK_ENABLED_IN_MOVIE, |out| {
         put_u32(out, 0); // creation_time: not recorded
         put_u32(out, 0); // modification_time: not recorded
         put_u32(out, TRACK_ID);
@@ -353,7 +353,7 @@ fn track_header(out: &mut Vec<u8>, duration: u32) -> io::Result<()> {
 
 /// `mdhd`, part 12 clause 8.4.2.
 fn media_header(out: &mut Vec<u8>, duration: u32) -> io::Result<()> {
-    full_box(out, b"mdhd", 0, 0, |out| {
+    full_box(out, b"mdhd", 0, |out| {
         put_u32(out, 0); // creation_time: not recorded
         put_u32(out, 0); // modification_time: not recorded
         put_u32(out, TIMESCALE);
@@ -366,7 +366,7 @@ fn media_header(out: &mut Vec<u8>, duration: u32) -> io::Result<()> {
 
 /// `hdlr`, part 12 clause 8.4.3.
 fn handler(out: &mut Vec<u8>) -> io::Result<()> {
-    full_box(out, b"hdlr", 0, 0, |out| {
+    full_box(out, b"hdlr", 0, |out| {
         put_u32(out, 0); // pre_defined
         out.extend_from_slice(HANDLER_VIDEO);
         for _reserved in 0..3 {
@@ -379,7 +379,7 @@ fn handler(out: &mut Vec<u8>) -> io::Result<()> {
 
 /// `vmhd`, part 12 clause 12.1.2.
 fn video_media_header(out: &mut Vec<u8>) -> io::Result<()> {
-    full_box(out, b"vmhd", 0, VIDEO_MEDIA_HEADER_FLAGS, |out| {
+    full_box(out, b"vmhd", VIDEO_MEDIA_HEADER_FLAGS, |out| {
         put_u16(out, 0); // graphicsmode: copy
         for _opcolor in 0..3 {
             put_u16(out, 0);
@@ -391,16 +391,16 @@ fn video_media_header(out: &mut Vec<u8>) -> io::Result<()> {
 /// `dinf` with a `dref` that says the samples are in this file, part 12 clauses 8.7.1 and 8.7.2.
 fn data_information(out: &mut Vec<u8>) -> io::Result<()> {
     boxed(out, b"dinf", |out| {
-        full_box(out, b"dref", 0, 0, |out| {
+        full_box(out, b"dref", 0, |out| {
             put_u32(out, 1); // entry_count
-            full_box(out, b"url ", 0, DATA_IN_THIS_FILE, |_| Ok(()))
+            full_box(out, b"url ", DATA_IN_THIS_FILE, |_| Ok(()))
         })
     })
 }
 
 /// `stsd` with the `avc1` sample entry, part 12 clauses 8.5.2 and 12.1.3, part 15 clause 5.4.2.
 fn sample_description(out: &mut Vec<u8>, track: &Track<'_>) -> io::Result<()> {
-    full_box(out, b"stsd", 0, 0, |out| {
+    full_box(out, b"stsd", 0, |out| {
         put_u32(out, 1); // entry_count
         boxed(out, b"avc1", |out| {
             out.extend_from_slice(&[0; SAMPLE_ENTRY_RESERVED]);
@@ -469,7 +469,7 @@ fn color_information(out: &mut Vec<u8>) -> io::Result<()> {
 
 /// `stts`, part 12 clause 8.6.1.2: how long each sample is shown.
 fn time_to_sample(out: &mut Vec<u8>, runs: &[(u32, u32)]) -> io::Result<()> {
-    full_box(out, b"stts", 0, 0, |out| {
+    full_box(out, b"stts", 0, |out| {
         put_u32(out, count(runs)?);
         for &(sample_count, sample_delta) in runs {
             put_u32(out, sample_count);
@@ -481,7 +481,7 @@ fn time_to_sample(out: &mut Vec<u8>, runs: &[(u32, u32)]) -> io::Result<()> {
 
 /// `stss`, part 12 clause 8.6.2: the samples decoding can start at, numbered from one.
 fn sync_samples(out: &mut Vec<u8>, samples: &[Sample]) -> io::Result<()> {
-    full_box(out, b"stss", 0, 0, |out| {
+    full_box(out, b"stss", 0, |out| {
         let sync_count = samples.iter().filter(|sample| sample.is_sync).count();
         put_u32(
             out,
@@ -498,7 +498,7 @@ fn sync_samples(out: &mut Vec<u8>, samples: &[Sample]) -> io::Result<()> {
 
 /// `stsc`, part 12 clause 8.7.4: one chunk holds every sample.
 fn sample_to_chunk(out: &mut Vec<u8>, samples: &[Sample]) -> io::Result<()> {
-    full_box(out, b"stsc", 0, 0, |out| {
+    full_box(out, b"stsc", 0, |out| {
         put_u32(out, FIRST_AND_ONLY); // entry_count
         put_u32(out, FIRST_AND_ONLY); // first_chunk
         put_u32(out, count(samples)?); // samples_per_chunk
@@ -509,7 +509,7 @@ fn sample_to_chunk(out: &mut Vec<u8>, samples: &[Sample]) -> io::Result<()> {
 
 /// `stsz`, part 12 clause 8.7.3.1: the size of each sample.
 fn sample_sizes(out: &mut Vec<u8>, samples: &[Sample]) -> io::Result<()> {
-    full_box(out, b"stsz", 0, 0, |out| {
+    full_box(out, b"stsz", 0, |out| {
         put_u32(out, 0); // sample_size: the samples differ in size, so a table follows
         put_u32(out, count(samples)?);
         for sample in samples {
@@ -524,7 +524,7 @@ fn sample_sizes(out: &mut Vec<u8>, samples: &[Sample]) -> io::Result<()> {
 /// Writes a placeholder for the offset and returns where it is.
 fn chunk_offsets(out: &mut Vec<u8>) -> io::Result<usize> {
     let mut offset_at = 0;
-    full_box(out, b"stco", 0, 0, |out| {
+    full_box(out, b"stco", 0, |out| {
         put_u32(out, FIRST_AND_ONLY); // entry_count
         offset_at = out.len();
         put_u32(out, 0);
@@ -552,16 +552,18 @@ fn boxed(
     Ok(())
 }
 
-/// Appends a box that starts with a version and 24 bits of flags (part 12 clause 4.2).
+/// Appends a box that starts with a version and 24 bits of `flags` (part 12 clause 4.2).
+///
+/// The version is 0, which is the one whose times and offsets are 32 bits wide.
 fn full_box(
     out: &mut Vec<u8>,
     kind: &[u8; 4],
-    version: u8,
     flags: u32,
     fill: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
 ) -> io::Result<()> {
     boxed(out, kind, |out| {
-        put_u32(out, u32::from(version) << 24 | flags);
+        // The version is the first byte of this word, and the flags are the other three.
+        put_u32(out, flags);
         fill(out)
     })
 }
