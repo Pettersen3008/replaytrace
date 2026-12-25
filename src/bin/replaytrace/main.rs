@@ -5,6 +5,7 @@
 //! # Structure
 //!
 //! - `cli`: the command line. Forbids `unsafe`.
+//! - `clip`: the encoded video, held in memory until it is written. Forbids `unsafe`.
 //! - `h264`: finding NAL units in a byte stream and repacking them. Forbids `unsafe`.
 //! - `mp4`: the file writer. Forbids `unsafe`.
 //! - `stream`: the properties of the video stream. Forbids `unsafe`.
@@ -12,6 +13,7 @@
 #![deny(unsafe_code)]
 
 mod cli;
+mod clip;
 mod h264;
 mod mp4;
 mod stream;
