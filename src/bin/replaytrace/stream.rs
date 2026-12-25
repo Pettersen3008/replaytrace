@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+
+//! The video stream ReplayTrace produces.
+//!
+//! One stream is all the recorder makes, so its properties are constants and not settings. They
+//! are gathered here because the encoder, the parameter sets and the file each state them.
+
+#![forbid(unsafe_code)]
+
+/// Width of a picture in pixels: that of the monitor the first target machine plays on.
+pub(crate) const WIDTH: u32 = 2560;
+/// Height of a picture in pixels.
+pub(crate) const HEIGHT: u32 = 1440;
+
+/// Pictures per second.
+pub(crate) const FRAMES_PER_SECOND: u32 = 60;
+
+/// Every this many pictures, one is an IDR picture, which decodes without the ones before it.
+///
+/// One a second bounds how far a saved clip can start from the moment asked for, and how long a
+/// player takes to seek.
+pub(crate) const IDR_PERIOD: u32 = FRAMES_PER_SECOND;
+
+/// The bitrate the rate control aims for over time, in bits per second.
+pub(crate) const AVERAGE_BITRATE: u64 = 30_000_000;
+/// The bitrate the rate control may reach while a scene is hard to encode, in bits per second.
+///
+/// It bounds the memory a stretch of video can take, which is what the recorder's fixed block of
+/// memory is sized by.
+pub(crate) const MAX_BITRATE: u64 = AVERAGE_BITRATE * 3 / 2;
+
+/// `colour_primaries` 1 of Rec. ITU-T H.273, table 2: those of Rec. ITU-R BT.709.
+pub(crate) const COLOR_PRIMARIES: u8 = 1;
+/// `transfer_characteristics` 1 of Rec. ITU-T H.273, table 3: that of Rec. ITU-R BT.709.
+pub(crate) const TRANSFER_CHARACTERISTICS: u8 = 1;
+/// `matrix_coefficients` 1 of Rec. ITU-T H.273, table 4: those of Rec. ITU-R BT.709.
+///
+/// The VCN 5 firmware of the Radeon RX 9070 XT converts RGB correctly only with this matrix in
+/// narrow range, so that is what the stream is.
+pub(crate) const MATRIX_COEFFICIENTS: u8 = 1;
+/// Whether luma spans all of 0 to 255. It does not: the range is the narrow one, 16 to 235.
+pub(crate) const FULL_RANGE: bool = false;
+
+/// The time over which the rate control evens out the bitrate, in milliseconds.
+///
+/// It is the length of the encoder's virtual buffer. One IDR period lets a keyframe, which is
+/// several times the size of the pictures after it, be paid for by the second it starts.
+pub(crate) const RATE_CONTROL_WINDOW_MS: u32 = 1000;

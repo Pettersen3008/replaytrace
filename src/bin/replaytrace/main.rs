@@ -5,10 +5,14 @@
 //! # Structure
 //!
 //! - `cli`: the command line. Forbids `unsafe`.
+//! - `h264`: finding NAL units in a byte stream and repacking them. Forbids `unsafe`.
+//! - `stream`: the properties of the video stream. Forbids `unsafe`.
 
 #![deny(unsafe_code)]
 
 mod cli;
+mod h264;
+mod stream;
 
 use std::{
     env,
