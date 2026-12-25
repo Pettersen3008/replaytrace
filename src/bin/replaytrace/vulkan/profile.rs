@@ -24,7 +24,7 @@ use crate::stream;
 /// Both tell the driver to hand each picture back as soon as it can. On the Radeon RX 9070 XT
 /// that matters to the game, not to the recorder: Mesa issue reports describe frame-time spikes
 /// in a game while the encoder runs in its default mode.
-pub(super) const TUNING_MODES: [vk::VideoEncodeTuningModeKHR; 2] = [
+const TUNING_MODES: [vk::VideoEncodeTuningModeKHR; 2] = [
     vk::VideoEncodeTuningModeKHR::ULTRA_LOW_LATENCY,
     vk::VideoEncodeTuningModeKHR::LOW_LATENCY,
 ];
@@ -78,15 +78,16 @@ pub(super) struct Capabilities {
 
 impl Capabilities {
     /// Asks the driver what it can do with `profile` and checks that it is enough for the
-    /// stream. The error says what is not.
+    /// stream. The error says what is not. `None` means the driver does not have the profile
+    /// at all.
     ///
     /// # Safety
     ///
     /// `profile` must head a valid chain, as [`with_profile`] makes it.
-    pub(super) unsafe fn query(
+    unsafe fn query(
         gpu: &Gpu,
         profile: &vk::VideoProfileInfoKHR<'_>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Option<Self>, Error> {
         let mut encode = vk::VideoEncodeCapabilitiesKHR::default();
         let mut h264 = vk::VideoEncodeH264CapabilitiesKHR::default();
         let mut rgb = valve::VideoEncodeRgbConversionCapabilitiesVALVE::default();
@@ -103,10 +104,19 @@ impl Capabilities {
         let result = unsafe { get(gpu.physical_device, profile, &raw mut general) };
 
         let unsupported = |what: String| Error::Unsupported(format!("{} {what}", gpu.name));
-        if result != vk::Result::SUCCESS {
-            return Err(unsupported(format!(
-                "does not encode H.264 High from RGB pictures ({result:?})"
-            )));
+        match result {
+            vk::Result::SUCCESS => {}
+            // The ways a driver says that it does not have a profile (Vulkan specification,
+            // "Video Profiles").
+            vk::Result::ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR
+            | vk::Result::ERROR_VIDEO_PROFILE_FORMAT_NOT_SUPPORTED_KHR
+            | vk::Result::ERROR_VIDEO_PICTURE_LAYOUT_NOT_SUPPORTED_KHR
+            | vk::Result::ERROR_VIDEO_PROFILE_CODEC_NOT_SUPPORTED_KHR => return Ok(None),
+            failure => {
+                return Err(Error::vulkan("vkGetPhysicalDeviceVideoCapabilitiesKHR")(
+                    failure,
+                ));
+            }
         }
         let (std_header_version, bitstream_size_alignment, largest, dpb_slots, references) = (
             general.std_header_version,
@@ -177,11 +187,33 @@ impl Capabilities {
             ));
         }
 
-        Ok(Self {
+        Ok(Some(Self {
             std_header_version,
             bitstream_size_alignment,
-        })
+        }))
     }
+}
+
+/// Returns the first of the tuning modes the driver has the profile for, and what the driver
+/// can do with that profile.
+///
+/// Only a profile the driver does not have leads to the next mode. One it has, but with which
+/// it cannot encode the stream, is the error to report: the next mode would replace the reason
+/// with its own.
+pub(super) fn choose(gpu: &Gpu) -> Result<(vk::VideoEncodeTuningModeKHR, Capabilities), Error> {
+    for tuning in TUNING_MODES {
+        let capabilities = with_profile(tuning, |profile| {
+            // SAFETY: `with_profile` made the profile.
+            unsafe { Capabilities::query(gpu, profile) }
+        })?;
+        if let Some(capabilities) = capabilities {
+            return Ok((tuning, capabilities));
+        }
+    }
+    Err(Error::Unsupported(format!(
+        "{} does not encode H.264 High from RGB pictures with low latency",
+        gpu.name
+    )))
 }
 
 /// Returns how to create an image the encoder uses for `usage`, in `format` if one is given and

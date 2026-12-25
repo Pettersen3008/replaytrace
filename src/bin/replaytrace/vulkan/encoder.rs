@@ -45,8 +45,7 @@ use super::{
         self,
         Capabilities,
         DPB_SLOTS,
-        SOURCE_FORMAT,
-        TUNING_MODES, //
+        SOURCE_FORMAT, //
     },
     session::{
         self,
@@ -346,12 +345,14 @@ impl Objects {
     ///
     /// # Safety
     ///
-    /// `self` must hold nothing, and `profile` must head a valid chain, as
-    /// [`profile::with_profile`] makes it.
+    /// `self` must hold nothing, `profile` must head a valid chain, as
+    /// [`profile::with_profile`] makes it, and `capabilities` must be what the driver of `gpu`
+    /// reported for that profile.
     unsafe fn fill(
         &mut self,
         gpu: &Gpu,
         profile: &vk::VideoProfileInfoKHR<'_>,
+        capabilities: &Capabilities,
     ) -> Result<(), Error> {
         let unsupported = |what: &str| Error::Unsupported(format!("{} {what}", gpu.name));
         let extent = vk::Extent3D {
@@ -364,9 +365,8 @@ impl Objects {
         let reference_usage = vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR;
 
         // SAFETY: The caller guarantees the profile.
-        let (capabilities, source_format, reference_format) = unsafe {
+        let (source_format, reference_format) = unsafe {
             (
-                Capabilities::query(gpu, profile)?,
                 profile::image_format(gpu, profile, source_usage, Some(SOURCE_FORMAT))?,
                 profile::image_format(gpu, profile, reference_usage, None)?,
             )
@@ -380,11 +380,11 @@ impl Objects {
             ));
         };
 
-        // SAFETY: `self` holds nothing, and the capabilities and the format are what the driver
-        // reported for the profile just now.
+        // SAFETY: `self` holds nothing, the caller guarantees the capabilities, and the format
+        // is what the driver reported for the profile just now.
         unsafe {
             self.session
-                .fill(gpu, profile, &capabilities, reference_format.format)
+                .fill(gpu, profile, capabilities, reference_format.format)
         }?;
 
         let profiles = slice::from_ref(profile);
@@ -556,7 +556,7 @@ pub(crate) struct EncodedFrame<'a> {
 ///
 /// # Invariants
 ///
-/// - `objects` was filled on `gpu` and stays so until the value is dropped.
+/// - `objects` is filled on `gpu`, from the moment the value exists until it is dropped.
 /// - Nothing the encoder submitted is running on the GPU between two calls of its methods.
 /// - `frame` pictures have been encoded, each into the slot [`Encoder::slot`] gives for it.
 pub(crate) struct Encoder {
@@ -573,32 +573,30 @@ impl Encoder {
     ///
     /// The error says in one line what the machine lacks if it cannot.
     pub(crate) fn new() -> Result<Self, Error> {
-        let [preferred, fallback] = TUNING_MODES;
-        // INVARIANT: The objects are null until `set_up` fills them, and nothing is submitted.
-        let mut encoder = Self {
-            objects: Objects::null(),
-            tuning: preferred,
-            frame: 0,
-            gpu: Gpu::open()?,
-        };
-        if encoder.set_up(preferred).is_err() {
-            encoder.set_up(fallback)?;
-        }
-        Ok(encoder)
-    }
+        let gpu = Gpu::open()?;
+        let (tuning, capabilities) = profile::choose(&gpu)?;
 
-    /// Creates the encoder's objects for a stream tuned as `tuning` says. On failure the
-    /// encoder holds no objects.
-    fn set_up(&mut self, tuning: vk::VideoEncodeTuningModeKHR) -> Result<(), Error> {
-        self.tuning = tuning;
-        profile::with_profile(tuning, |profile| {
-            // SAFETY: The objects are null, here and after a failed call, and `with_profile`
-            // made the profile.
-            unsafe { self.objects.fill(&self.gpu, profile) }.inspect_err(|_| {
-                // SAFETY: The objects were created on `self.gpu`, and nothing was submitted
-                // that could use them.
-                unsafe { self.objects.destroy(&self.gpu) };
-            })
+        let mut objects = Objects::null();
+        let filled = profile::with_profile(tuning, |profile| {
+            // SAFETY: The objects are null, `with_profile` made the profile, and `choose` got
+            // the capabilities from the driver of `gpu` for the profile of the same tuning
+            // mode.
+            unsafe { objects.fill(&gpu, profile, &capabilities) }
+        });
+        if let Err(error) = filled {
+            // SAFETY: The objects were created on `gpu`, and nothing was submitted that could
+            // use them.
+            unsafe { objects.destroy(&gpu) };
+            return Err(error);
+        }
+
+        // INVARIANT: The objects were filled on `gpu` just now, nothing was submitted, and no
+        // picture was encoded.
+        Ok(Self {
+            objects,
+            tuning,
+            frame: 0,
+            gpu,
         })
     }
 
