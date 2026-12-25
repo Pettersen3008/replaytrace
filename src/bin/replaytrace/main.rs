@@ -10,6 +10,7 @@
 //! - `mp4`: the file writer. Forbids `unsafe`.
 //! - `pattern`: the test pattern. Forbids `unsafe`.
 //! - `stream`: the properties of the video stream. Forbids `unsafe`.
+//! - `vulkan`: the GPU and the encoder. All `unsafe` code lives there.
 
 #![deny(unsafe_code)]
 
@@ -19,6 +20,7 @@ mod h264;
 mod mp4;
 mod pattern;
 mod stream;
+mod vulkan;
 
 use std::{
     env,
