@@ -11,11 +11,11 @@
 //!
 //! - `check_encode`: the command. Forbids `unsafe`.
 //! - `cli`: the command line. Forbids `unsafe`.
-//! - `clip`: the encoded video, held in memory until it is written. Forbids `unsafe`.
 //! - `h264`: finding NAL units in a byte stream and repacking them. Forbids `unsafe`.
 //! - `mp4`: the file writer. Forbids `unsafe`.
 //! - `output`: clip files and how they are written whole. Forbids `unsafe`.
 //! - `pattern`: the test pattern. Forbids `unsafe`.
+//! - `ring`: the encoded video, held in memory that is reserved once. Forbids `unsafe`.
 //! - `stream`: the properties of the video stream. Forbids `unsafe`.
 //! - `vulkan`: the GPU and the encoder. All `unsafe` code lives there.
 
@@ -23,11 +23,11 @@
 
 mod check_encode;
 mod cli;
-mod clip;
 mod h264;
 mod mp4;
 mod output;
 mod pattern;
+mod ring;
 mod stream;
 mod vulkan;
 

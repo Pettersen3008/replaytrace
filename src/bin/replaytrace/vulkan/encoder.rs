@@ -64,7 +64,9 @@ const MAX_MACROBLOCK_BYTES: u64 = 3200 / 8;
 /// The size of the buffer a picture is encoded into, before alignment: room for the largest
 /// picture the standard allows. The rate control keeps pictures far below it, and the driver
 /// reports a picture that does not fit, which [`Encoder::encode`] turns into an error.
-const BITSTREAM_BYTES: u64 = (stream::WIDTH / session::MACROBLOCK) as u64
+///
+/// Whoever stores pictures sizes its memory by this: no picture is larger.
+pub(crate) const BITSTREAM_BYTES: u64 = (stream::WIDTH / session::MACROBLOCK) as u64
     * (stream::HEIGHT / session::MACROBLOCK) as u64
     * MAX_MACROBLOCK_BYTES;
 

@@ -83,6 +83,15 @@ fn without_trailing_zeros(bytes: &[u8]) -> &[u8] {
     bytes.get(..length).unwrap_or_default()
 }
 
+/// Returns how many bytes the NAL units of the annex B `stream` take when each stands behind its
+/// length, which is none for a stream without a NAL unit. It is what
+/// [`write_length_prefixed`] writes.
+pub(crate) fn length_prefixed_len(stream: &[u8]) -> usize {
+    NalUnits::new(stream)
+        .map(|unit| LENGTH_SIZE + unit.len())
+        .sum()
+}
+
 /// Copies the NAL units of the annex B `stream` to the start of `out`, each behind its length.
 ///
 /// Returns how many bytes were written, which is none for a stream without a NAL unit, or
@@ -155,6 +164,17 @@ mod tests {
 
         assert_eq!(written, Some(12));
         assert_eq!(out[..12], [0, 0, 0, 3, 0x65, 0x11, 0x22, 0, 0, 0, 1, 0x41]);
+    }
+
+    #[test]
+    fn given_a_byte_stream_when_its_stored_size_is_asked_then_it_is_what_repacking_writes() {
+        let stream = [0, 0, 0, 1, 0x65, 0x11, 0x22, 0, 0, 1, 0x41, 0, 0];
+        let mut out = [0; 16];
+
+        let size = length_prefixed_len(&stream);
+
+        assert_eq!(Some(size), write_length_prefixed(&stream, &mut out));
+        assert_eq!(length_prefixed_len(&[0x65, 0x11]), 0);
     }
 
     #[test]

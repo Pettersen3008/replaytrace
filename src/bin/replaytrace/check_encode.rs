@@ -23,14 +23,15 @@ use std::{
 };
 
 use crate::{
-    clip::{
-        self,
-        Clip, //
-    },
     h264::ParameterSets,
     mp4::Track,
     output::Pending,
     pattern::Pattern,
+    ring::{
+        self,
+        Ring,
+        Size, //
+    },
     stream,
     vulkan::{
         self,
@@ -63,7 +64,9 @@ pub(crate) enum Error {
     /// The driver's parameter sets are not a sequence and a picture parameter set.
     ParameterSets,
     /// A picture the encoder produced could not be kept.
-    Clip(clip::Error),
+    Picture(ring::Error),
+    /// The encoder produced more than the memory set aside for the clip holds.
+    Outgrown,
     /// The file could not be written.
     File {
         /// The file.
@@ -80,7 +83,10 @@ impl fmt::Display for Error {
             Self::ParameterSets => {
                 formatter.write_str("the driver returned no H.264 parameter sets for the stream")
             }
-            Self::Clip(error) => error.fmt(formatter),
+            Self::Picture(error) => error.fmt(formatter),
+            Self::Outgrown => {
+                formatter.write_str("the encoded video outgrew the memory set aside for it")
+            }
             Self::File { path, source } => {
                 write!(formatter, "cannot write {}: {source}", path.display())
             }
@@ -94,9 +100,9 @@ impl From<vulkan::Error> for Error {
     }
 }
 
-impl From<clip::Error> for Error {
-    fn from(error: clip::Error) -> Self {
-        Self::Clip(error)
+impl From<ring::Error> for Error {
+    fn from(error: ring::Error) -> Self {
+        Self::Picture(error)
     }
 }
 
@@ -121,28 +127,43 @@ pub(crate) fn run(seconds: u32, out: &Path) -> Result<(), Error> {
     let frame_time = |frame: u32| Duration::from_secs(u64::from(frame)) / stream::FRAMES_PER_SECOND;
 
     let pattern = Pattern::new(stream::WIDTH as usize, stream::HEIGHT as usize);
-    let mut clip = Clip::with_room_for(frame_count as usize, stream::max_bytes(seconds) as usize);
+    // The pictures wait in a ring, as they do in the recorder. This one has room for all of
+    // them, so that none is evicted.
+    let mut ring = Ring::new(Size {
+        pictures: frame_count as usize,
+        block_bytes: ring::BLOCK_BYTES,
+        ring_blocks: ring::blocks_for(stream::max_bytes(seconds), ring::BLOCK_BYTES),
+        spare_blocks: 0,
+    });
     let mut encode_times = Vec::with_capacity(frame_count as usize);
 
     // Nothing in this loop allocates. The pattern draws into the encoder's own buffer, the
-    // encoder reuses the objects it made at start-up, the clip refuses a picture that does not
-    // fit in its block, and `encode_times` has room for every frame.
+    // encoder reuses the objects it made at start-up, the ring writes into the memory it
+    // reserved, and `encode_times` has room for every frame.
     let started = Instant::now();
     for frame in 0..frame_count {
         pattern.draw(frame, encoder.pixels());
         let encoded = encoder.encode()?;
-        clip.push(encoded.bitstream, frame_time(frame), encoded.is_idr)?;
+        ring.push(encoded.bitstream, frame_time(frame), encoded.is_idr)?;
         encode_times.push(encoded.encode_time);
     }
     let elapsed = started.elapsed();
+
+    let mut tail = ring.empty_tail();
+    ring.tail(&mut tail);
+    if tail.samples().len() != frame_count as usize {
+        return Err(Error::Outgrown);
+    }
+    let pieces = tail.pieces(0);
+    let clip_bytes: usize = pieces.iter().map(|piece| piece.len()).sum();
 
     let parameter_sets =
         ParameterSets::find(encoder.parameter_sets()).ok_or(Error::ParameterSets)?;
     let track = Track {
         sps: parameter_sets.sps,
         pps: parameter_sets.pps,
-        samples: clip.samples(),
-        data: &[clip.bytes()],
+        samples: tail.samples(),
+        data: &pieces,
         end: frame_time(frame_count),
     };
     pending.finish(&track).map_err(in_file)?;
@@ -154,11 +175,11 @@ pub(crate) fn run(seconds: u32, out: &Path) -> Result<(), Error> {
             .as_secs_f64()
             * MILLIS_PER_SECOND as f64
     };
-    let clip_bits = clip.bytes().len() as f64 * BITS_PER_BYTE as f64;
+    let clip_bits = clip_bytes as f64 * BITS_PER_BYTE as f64;
     println!(
         "wrote {}: {frame_count} frames, {:.1} MB, encoded at {:.0} frames per second",
         out.display(),
-        clip.bytes().len() as f64 / BYTES_PER_MEGABYTE,
+        clip_bytes as f64 / BYTES_PER_MEGABYTE,
         f64::from(frame_count) / elapsed.as_secs_f64(),
     );
     println!(
