@@ -7,6 +7,11 @@
 
 #![forbid(unsafe_code)]
 
+/// Milliseconds in a second.
+const MILLIS_PER_SECOND: u64 = 1000;
+/// Bits in a byte, for turning a bitrate into a size.
+const BITS_PER_BYTE: u64 = 8;
+
 /// Width of a picture in pixels: that of the monitor the first target machine plays on.
 pub(crate) const WIDTH: u32 = 2560;
 /// Height of a picture in pixels.
@@ -53,3 +58,10 @@ pub(crate) const RATE_CONTROL_WINDOW_MS: u32 = 1000;
 /// control has room both ways: the first keyframe may cost more than the average bitrate pays
 /// for, and the pictures after it less.
 pub(crate) const RATE_CONTROL_INITIAL_FILL_MS: u32 = RATE_CONTROL_WINDOW_MS / 2;
+
+/// Returns the most bytes `seconds` of the stream take: over any stretch the rate control
+/// spends at most the highest bitrate, plus once what its virtual buffer holds.
+pub(crate) const fn max_bytes(seconds: u32) -> u64 {
+    let millis = seconds as u64 * MILLIS_PER_SECOND + RATE_CONTROL_WINDOW_MS as u64;
+    MAX_BITRATE * millis / MILLIS_PER_SECOND / BITS_PER_BYTE
+}

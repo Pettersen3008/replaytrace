@@ -107,13 +107,6 @@ impl From<clip::Error> for Error {
     }
 }
 
-/// Returns the most bytes the clip of `seconds` seconds takes: over any stretch the rate
-/// control spends at most the highest bitrate, plus once what its virtual buffer holds.
-pub(crate) const fn clip_bytes(seconds: u32) -> u64 {
-    let millis = seconds as u64 * MILLIS_PER_SECOND + stream::RATE_CONTROL_WINDOW_MS as u64;
-    stream::MAX_BITRATE * millis / MILLIS_PER_SECOND / BITS_PER_BYTE
-}
-
 /// Encodes `seconds` of the test pattern and writes the clip to `out`.
 pub(crate) fn run(seconds: u32, out: &Path) -> Result<(), Error> {
     // A file that cannot be written is found out now, not after the minutes an encode takes.
@@ -159,7 +152,7 @@ fn encode_to(seconds: u32, out: &Path) -> Result<(), Error> {
     let frame_time = |frame: u32| Duration::from_secs(u64::from(frame)) / stream::FRAMES_PER_SECOND;
 
     let pattern = Pattern::new(stream::WIDTH as usize, stream::HEIGHT as usize);
-    let mut clip = Clip::with_room_for(frame_count as usize, clip_bytes(seconds) as usize);
+    let mut clip = Clip::with_room_for(frame_count as usize, stream::max_bytes(seconds) as usize);
     let mut encode_times = Vec::with_capacity(frame_count as usize);
 
     // Nothing in this loop allocates. The pattern draws into the encoder's own buffer, the

@@ -10,8 +10,8 @@ use std::{
 };
 
 use crate::{
-    check_encode,
-    mp4, //
+    mp4,
+    stream, //
 };
 
 /// What `replaytrace --help` prints.
@@ -32,7 +32,7 @@ const MAX_SECONDS: u32 = 600;
 // The file writer stops at a 32-bit box size, just under 4 GiB. A limit beyond what fits in one
 // has to come with a writer for larger files.
 const _: () = assert!(
-    check_encode::clip_bytes(MAX_SECONDS) <= mp4::MAX_SAMPLE_BYTES,
+    stream::max_bytes(MAX_SECONDS) <= mp4::MAX_SAMPLE_BYTES,
     "the longest clip does not fit in an MP4 file as `mp4` writes it"
 );
 /// Where `check-encode` writes when not told: a file in the current directory.
