@@ -38,6 +38,20 @@ On a Radeon RX 9070 XT with Mesa 26.3.3 a frame takes 2.5 ms to encode, at the m
 The encoder takes its pictures as RGB and lets the GPU convert them, which needs the Vulkan
 extension `VK_VALVE_video_encode_rgb_conversion`. Mesa's RADV has it for AMD GPUs.
 
+### Limits
+
+- `check-encode` takes at most ten minutes. The memory for the clip is set aside for the highest
+  bitrate, 45 Mbit/s, which makes 3.4 GB of ten minutes, and the file writer stores sizes in 32
+  bits, which ends just under 4 GiB.
+- The Vulkan validation layer reports two errors while the encoder starts, and none while it
+  encodes. Both come from the RGB extension being new, and neither is fixed by a change here:
+  - `VUID-VkImageViewCreateInfo-image-08336`. RADV names BGRA as a format to encode from, but
+    does not list encoding among the features of that format, which is where the layer looks.
+  - `VUID-VkQueryPoolCreateInfo-pNext-pNext`. The query pool has to name the profile of the
+    session, and the Vulkan registry does not yet allow the extension's part of a profile in a
+    query pool. Leaving that part out makes the layer report a profile mismatch for every picture.
+- It has run on one machine. Another driver, or the fallback to the second tuning mode, is untested.
+
 ## How it will work
 
 - **A Vulkan layer in the game** copies a frame to a shared image up to 60 times a second, before
