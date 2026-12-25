@@ -212,6 +212,8 @@ unsafe impl vk::ExtendsVideoSessionCreateInfoKHR
 
 #[cfg(test)]
 mod tests {
+    use core::mem::offset_of;
+
     use super::*;
 
     #[test]
@@ -230,18 +232,56 @@ mod tests {
     }
 
     #[test]
-    fn given_the_c_declarations_when_sizes_are_compared_then_the_structures_match() {
-        // Each is a 4-byte `sType`, padding to the 8-byte `pNext`, then 4-byte members, with
-        // the whole padded to a multiple of 8.
+    fn given_the_c_declarations_when_layouts_are_compared_then_the_structures_match() {
+        // What a C compiler makes of the declarations in `vulkan_core.h` on a 64-bit target:
+        // the 4-byte `sType` at 0, the 8-byte `pNext` at 8 after padding, then 4-byte members
+        // from 16 on in the order of the header, and the whole padded to a multiple of 8.
+        type Features = PhysicalDeviceVideoEncodeRgbConversionFeaturesVALVE;
+        type Capabilities = VideoEncodeRgbConversionCapabilitiesVALVE;
+        type Profile = VideoEncodeProfileRgbConversionInfoVALVE;
+        type Session = VideoEncodeSessionRgbConversionCreateInfoVALVE;
+
         assert_eq!(
-            size_of::<PhysicalDeviceVideoEncodeRgbConversionFeaturesVALVE>(),
-            24
+            [
+                offset_of!(Features, s_type),
+                offset_of!(Features, p_next),
+                offset_of!(Features, video_encode_rgb_conversion),
+                size_of::<Features>(),
+            ],
+            [0, 8, 16, 24]
         );
-        assert_eq!(size_of::<VideoEncodeRgbConversionCapabilitiesVALVE>(), 32);
-        assert_eq!(size_of::<VideoEncodeProfileRgbConversionInfoVALVE>(), 24);
         assert_eq!(
-            size_of::<VideoEncodeSessionRgbConversionCreateInfoVALVE>(),
-            32
+            [
+                offset_of!(Capabilities, s_type),
+                offset_of!(Capabilities, p_next),
+                offset_of!(Capabilities, rgb_models),
+                offset_of!(Capabilities, rgb_ranges),
+                offset_of!(Capabilities, x_chroma_offsets),
+                offset_of!(Capabilities, y_chroma_offsets),
+                size_of::<Capabilities>(),
+            ],
+            [0, 8, 16, 20, 24, 28, 32]
+        );
+        assert_eq!(
+            [
+                offset_of!(Profile, s_type),
+                offset_of!(Profile, p_next),
+                offset_of!(Profile, perform_encode_rgb_conversion),
+                size_of::<Profile>(),
+            ],
+            [0, 8, 16, 24]
+        );
+        assert_eq!(
+            [
+                offset_of!(Session, s_type),
+                offset_of!(Session, p_next),
+                offset_of!(Session, rgb_model),
+                offset_of!(Session, rgb_range),
+                offset_of!(Session, x_chroma_offset),
+                offset_of!(Session, y_chroma_offset),
+                size_of::<Session>(),
+            ],
+            [0, 8, 16, 20, 24, 28, 32]
         );
     }
 }
