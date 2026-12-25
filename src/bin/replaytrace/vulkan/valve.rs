@@ -8,8 +8,8 @@
 //! Every name, value and member order here is from the Vulkan registry, `xml/vk.xml` in
 //! <https://github.com/KhronosGroup/Vulkan-Docs>, where the extension has the number 391. The
 //! names are those of the registry in the form `ash` gives them: without the `Vk` and `VK_`
-//! prefixes, and members in snake case. The whole extension is written out, though the encoder
-//! uses only part of it, so that the module can be dropped when `ash` catches up.
+//! prefixes, and members in snake case. Of the bits of each flags type only the ones the encoder
+//! uses are declared.
 
 use core::{
     ffi::{
@@ -62,7 +62,6 @@ macro_rules! flags {
         #[derive(Clone, Copy, Default, PartialEq, Eq)]
         pub(super) struct $name(vk::Flags);
 
-        #[allow(dead_code, reason = "the extension is written out whole")]
         impl $name {
             $($(#[$bit_doc])* pub(super) const $bit: Self = Self(1 << $position);)*
 
@@ -77,24 +76,14 @@ macro_rules! flags {
 flags! {
     /// `VkVideoEncodeRgbModelConversionFlagsVALVE`: the matrices that turn RGB into Y′CbCr.
     VideoEncodeRgbModelConversionFlagsVALVE {
-        /// `VK_VIDEO_ENCODE_RGB_MODEL_CONVERSION_RGB_IDENTITY_BIT_VALVE`, bit 0.
-        RGB_IDENTITY = 0,
-        /// `VK_VIDEO_ENCODE_RGB_MODEL_CONVERSION_YCBCR_IDENTITY_BIT_VALVE`, bit 1.
-        YCBCR_IDENTITY = 1,
         /// `VK_VIDEO_ENCODE_RGB_MODEL_CONVERSION_YCBCR_709_BIT_VALVE`, bit 2.
         YCBCR_709 = 2,
-        /// `VK_VIDEO_ENCODE_RGB_MODEL_CONVERSION_YCBCR_601_BIT_VALVE`, bit 3.
-        YCBCR_601 = 3,
-        /// `VK_VIDEO_ENCODE_RGB_MODEL_CONVERSION_YCBCR_2020_BIT_VALVE`, bit 4.
-        YCBCR_2020 = 4,
     }
 }
 
 flags! {
     /// `VkVideoEncodeRgbRangeCompressionFlagsVALVE`: the ranges the Y′CbCr values may span.
     VideoEncodeRgbRangeCompressionFlagsVALVE {
-        /// `VK_VIDEO_ENCODE_RGB_RANGE_COMPRESSION_FULL_RANGE_BIT_VALVE`, bit 0.
-        FULL_RANGE = 0,
         /// `VK_VIDEO_ENCODE_RGB_RANGE_COMPRESSION_NARROW_RANGE_BIT_VALVE`, bit 1.
         NARROW_RANGE = 1,
     }
