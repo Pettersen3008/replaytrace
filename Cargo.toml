@@ -1,0 +1,55 @@
+[package]
+name = "replaytrace"
+version = "0.1.0"
+edition = "2024"
+description = "Instant-replay recorder for Vulkan games on Linux"
+license = "MIT"
+repository = "https://github.com/Pettersen3008/replaytrace"
+readme = "README.md"
+keywords = ["vulkan", "linux", "gaming", "recording", "h264"]
+categories = ["multimedia::video", "graphics"]
+publish = false
+
+[profile.release]
+codegen-units = 1
+lto = true
+
+# The frame checker carries the tests of its own logic.
+[[example]]
+name = "check_frames"
+test = true
+
+# The lint set the Linux kernel builds its Rust code with (see `Makefile` in the kernel tree),
+# minus the lints that only make sense inside the kernel.
+[lints.rust]
+missing_docs = "warn"
+non_ascii_idents = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.rustdoc]
+missing_crate_level_docs = "warn"
+unescaped_backticks = "warn"
+
+[lints.clippy]
+as_ptr_cast_mut = "warn"
+as_underscore = "warn"
+cast_lossless = "warn"
+ignored_unit_patterns = "warn"
+mut_mut = "warn"
+needless_bitwise_bool = "warn"
+no_mangle_with_rust_abi = "warn"
+ptr_as_ptr = "warn"
+ptr_cast_constness = "warn"
+ref_as_ptr = "warn"
+undocumented_unsafe_blocks = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+# Not from the kernel: the layer runs inside a game, where a panic kills the game.
+expect_used = "warn"
+panic = "warn"
+unwrap_used = "warn"
+
+[dependencies]
+ash = { version = "0.38.0", default-features = false, features = ["std"] }
