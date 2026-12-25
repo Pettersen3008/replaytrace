@@ -46,3 +46,10 @@ pub(crate) const FULL_RANGE: bool = false;
 /// It is the length of the encoder's virtual buffer. One IDR period lets a keyframe, which is
 /// several times the size of the pictures after it, be paid for by the second it starts.
 pub(crate) const RATE_CONTROL_WINDOW_MS: u32 = 1000;
+
+/// How full the rate control's virtual buffer is when the stream starts, in milliseconds.
+///
+/// Half is this project's choice, not a rule of H.264 or Vulkan. From the middle the rate
+/// control has room both ways: the first keyframe may cost more than the average bitrate pays
+/// for, and the pictures after it less.
+pub(crate) const RATE_CONTROL_INITIAL_FILL_MS: u32 = RATE_CONTROL_WINDOW_MS / 2;

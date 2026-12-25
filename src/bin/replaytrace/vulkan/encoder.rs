@@ -833,7 +833,7 @@ impl Encoder {
             .rate_control_mode(vk::VideoEncodeRateControlModeFlagsKHR::VBR)
             .layers(&layers)
             .virtual_buffer_size_in_ms(stream::RATE_CONTROL_WINDOW_MS)
-            .initial_virtual_buffer_size_in_ms(stream::RATE_CONTROL_WINDOW_MS / 2);
+            .initial_virtual_buffer_size_in_ms(stream::RATE_CONTROL_INITIAL_FILL_MS);
         let mut quality =
             vk::VideoEncodeQualityLevelInfoKHR::default().quality_level(session::QUALITY_LEVEL);
 
