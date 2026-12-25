@@ -14,11 +14,6 @@ use core::{
     time::Duration, //
 };
 use std::{
-    fs::{
-        self,
-        File,
-        OpenOptions, //
-    },
     io,
     path::{
         Path,
@@ -33,10 +28,8 @@ use crate::{
         Clip, //
     },
     h264::ParameterSets,
-    mp4::{
-        self,
-        Track, //
-    },
+    mp4::Track,
+    output::Pending,
     pattern::Pattern,
     stream,
     vulkan::{
@@ -109,38 +102,14 @@ impl From<clip::Error> for Error {
 
 /// Encodes `seconds` of the test pattern and writes the clip to `out`.
 pub(crate) fn run(seconds: u32, out: &Path) -> Result<(), Error> {
-    // A file that cannot be written is found out now, not after the minutes an encode takes.
-    let is_new = claim(out).map_err(|source| Error::File {
+    let in_file = |source| Error::File {
         path: out.to_owned(),
         source,
-    })?;
+    };
+    // Started first: a file that cannot be written is found out now, not after the minutes an
+    // encode takes.
+    let pending = Pending::create(out).map_err(in_file)?;
 
-    let result = encode_to(seconds, out);
-    if result.is_err() && is_new {
-        // The file was made for this clip and holds none of it. Whether it could be removed
-        // changes nothing about the error to report.
-        let _ = fs::remove_file(out);
-    }
-    result
-}
-
-/// Makes sure that `out` can be written, creating it if it is not there, and returns whether
-/// it was created. A file that exists keeps what it holds until the clip replaces it.
-fn claim(out: &Path) -> io::Result<bool> {
-    let mut options = OpenOptions::new();
-    options.write(true);
-    match options.clone().create_new(true).open(out) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            options.open(out).map(|_| false)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Encodes `seconds` of the test pattern and writes the clip to `out`, which [`claim`] found
-/// writable.
-fn encode_to(seconds: u32, out: &Path) -> Result<(), Error> {
     let mut encoder = Encoder::new()?;
     println!(
         "encoding on {} with {} tuning",
@@ -176,12 +145,7 @@ fn encode_to(seconds: u32, out: &Path) -> Result<(), Error> {
         data: &[clip.bytes()],
         end: frame_time(frame_count),
     };
-    File::create(out)
-        .and_then(|mut file| mp4::write(&track, &mut file))
-        .map_err(|source| Error::File {
-            path: out.to_owned(),
-            source,
-        })?;
+    pending.finish(&track).map_err(in_file)?;
 
     encode_times.sort_unstable();
     let milliseconds = |percent| {
@@ -216,8 +180,6 @@ fn percentile(sorted: &[Duration], percent: usize) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::unwrap_used, reason = "a failed test may panic")]
-
     use super::*;
 
     #[test]
@@ -242,41 +204,5 @@ mod tests {
     #[test]
     fn given_no_times_when_a_percentile_is_taken_then_there_is_none() {
         assert_eq!(percentile(&[], MEDIAN), None);
-    }
-
-    /// Returns a path in the system's directory for temporary files that no other test and no
-    /// other run of the tests uses.
-    fn scratch_path(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("replaytrace-test-{}-{name}", std::process::id()))
-    }
-
-    #[test]
-    fn given_no_file_when_claimed_then_it_is_created_and_reported_as_new() {
-        let path = scratch_path("new.mp4");
-
-        let is_new = claim(&path).unwrap();
-
-        assert!(is_new);
-        assert!(path.exists());
-        fs::remove_file(&path).unwrap();
-    }
-
-    #[test]
-    fn given_a_file_when_claimed_then_it_keeps_its_content_and_is_not_new() {
-        let path = scratch_path("kept.mp4");
-        fs::write(&path, b"an earlier clip").unwrap();
-
-        let is_new = claim(&path).unwrap();
-
-        assert!(!is_new);
-        assert_eq!(fs::read(&path).unwrap(), b"an earlier clip");
-        fs::remove_file(&path).unwrap();
-    }
-
-    #[test]
-    fn given_a_directory_that_does_not_exist_when_a_file_in_it_is_claimed_then_it_fails() {
-        let path = scratch_path("missing-directory").join("clip.mp4");
-
-        assert!(claim(&path).is_err());
     }
 }
