@@ -125,9 +125,18 @@ impl Capabilities {
                 stream::HEIGHT
             )));
         }
-        if dpb_slots < DPB_SLOTS || references < ACTIVE_REFERENCES {
+        if dpb_slots < DPB_SLOTS
+            || references < ACTIVE_REFERENCES
+            || h264.max_p_picture_l0_reference_count < ACTIVE_REFERENCES
+        {
             return Err(unsupported(
                 "cannot predict a picture from the one before it".into(),
+            ));
+        }
+        // Such a driver wants `VkVideoEncodeH264GopRemainingFrameInfoKHR` each time coding begins.
+        if h264.requires_gop_remaining_frames == vk::TRUE {
+            return Err(unsupported(
+                "has to be told how many pictures are left until the next keyframe".into(),
             ));
         }
         if !encode
