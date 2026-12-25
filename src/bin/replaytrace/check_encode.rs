@@ -65,8 +65,8 @@ pub(crate) enum Error {
     Encoder(vulkan::Error),
     /// The driver's parameter sets are not a sequence and a picture parameter set.
     ParameterSets,
-    /// The encoder produced more than the memory set aside for the clip holds.
-    Clip(clip::Full),
+    /// A picture the encoder produced could not be kept.
+    Clip(clip::Error),
     /// The file could not be written.
     File {
         /// The file.
@@ -97,8 +97,8 @@ impl From<vulkan::Error> for Error {
     }
 }
 
-impl From<clip::Full> for Error {
-    fn from(error: clip::Full) -> Self {
+impl From<clip::Error> for Error {
+    fn from(error: clip::Error) -> Self {
         Self::Clip(error)
     }
 }

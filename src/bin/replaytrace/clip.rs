@@ -17,13 +17,22 @@ use crate::{
     mp4::Sample, //
 };
 
-/// The error of adding to a clip that has no room left.
-#[derive(Debug)]
-pub(crate) struct Full;
+/// Why a picture was not added to a clip.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Error {
+    /// The clip has no room left for the picture.
+    Full,
+    /// What the encoder returned for the picture holds no NAL unit, so there is nothing to
+    /// store, and a sample of no bytes is not a picture.
+    Empty,
+}
 
-impl fmt::Display for Full {
+impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("the encoded video outgrew the memory set aside for it")
+        formatter.write_str(match self {
+            Self::Full => "the encoded video outgrew the memory set aside for it",
+            Self::Empty => "the encoder returned a picture without any H.264 data",
+        })
     }
 }
 
@@ -55,19 +64,23 @@ impl Clip {
 
     /// Adds one picture, which the encoder wrote as the annex B byte stream `access_unit`.
     ///
-    /// Never allocates: a picture there is no room for is refused and the clip stays as it was.
+    /// Never allocates: a picture there is no room for is refused, as is one without a NAL
+    /// unit, and the clip stays as it was.
     pub(crate) fn push(
         &mut self,
         access_unit: &[u8],
         timestamp: Duration,
         is_sync: bool,
-    ) -> Result<(), Full> {
+    ) -> Result<(), Error> {
         if self.samples.len() == self.samples.capacity() {
-            return Err(Full);
+            return Err(Error::Full);
         }
-        let free = self.bytes.get_mut(self.used..).ok_or(Full)?;
-        let written = h264::write_length_prefixed(access_unit, free).ok_or(Full)?;
-        let size = u32::try_from(written).map_err(|_| Full)?;
+        let free = self.bytes.get_mut(self.used..).ok_or(Error::Full)?;
+        let written = h264::write_length_prefixed(access_unit, free).ok_or(Error::Full)?;
+        if written == 0 {
+            return Err(Error::Empty);
+        }
+        let size = u32::try_from(written).map_err(|_| Error::Full)?;
 
         // INVARIANT: The sample's bytes were written right after the ones in use, within the
         // block, and the capacity check above keeps this `push` from reallocating.
@@ -123,9 +136,24 @@ mod tests {
 
         let result = clip.push(&ACCESS_UNIT, Duration::from_millis(5), false);
 
-        assert!(result.is_err());
+        assert_eq!(result, Err(Error::Full));
         assert_eq!(clip.samples().len(), 1);
         assert_eq!(clip.bytes().len(), STORED_SIZE);
+    }
+
+    #[test]
+    fn given_a_picture_without_a_nal_unit_when_added_then_it_is_refused_as_empty() {
+        let mut clip = Clip::with_room_for(2, 2 * STORED_SIZE);
+        // No start code, and a start code with nothing but zero bytes behind it.
+        let without_nal_unit: [&[u8]; 3] = [&[], &[0x65, 0x11, 0x22], &[0, 0, 0, 1, 0, 0]];
+
+        for access_unit in without_nal_unit {
+            let result = clip.push(access_unit, Duration::ZERO, true);
+
+            assert_eq!(result, Err(Error::Empty));
+            assert!(clip.samples().is_empty());
+            assert!(clip.bytes().is_empty());
+        }
     }
 
     #[test]
@@ -135,7 +163,7 @@ mod tests {
 
         let result = clip.push(&ACCESS_UNIT, Duration::from_millis(5), false);
 
-        assert!(result.is_err());
+        assert_eq!(result, Err(Error::Full));
         assert_eq!(clip.samples().len(), 1);
     }
 }

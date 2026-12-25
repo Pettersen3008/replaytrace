@@ -85,8 +85,8 @@ fn without_trailing_zeros(bytes: &[u8]) -> &[u8] {
 
 /// Copies the NAL units of the annex B `stream` to the start of `out`, each behind its length.
 ///
-/// Returns how many bytes were written, or `None` if `out` is too small for all of them. Never
-/// allocates.
+/// Returns how many bytes were written, which is none for a stream without a NAL unit, or
+/// `None` if `out` is too small for all of them. Never allocates.
 pub(crate) fn write_length_prefixed(stream: &[u8], out: &mut [u8]) -> Option<usize> {
     let mut written = 0;
     for unit in NalUnits::new(stream) {
