@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-//! Clip files: how one is written so that it is either whole or not there.
+//! Clip files: where they go, what they are called, and how one is written so that it is
+//! either whole or not there.
 
 #![forbid(unsafe_code)]
 
 use std::{
+    env,
     ffi::OsString,
     fs::{
         self,
@@ -17,16 +19,60 @@ use std::{
     },
 };
 
-use crate::mp4::{
-    self,
-    Track, //
+use crate::{
+    localtime::LocalTime,
+    mp4::{
+        self,
+        Track, //
+    },
 };
+
+/// The variable that names the user's home directory.
+const HOME_DIRECTORY: &str = "HOME";
+/// The directory of a user's videos, in their home directory. It is the default of
+/// `XDG_VIDEOS_DIR` in the XDG user directories. Reading what the user set it to waits for the
+/// settings file.
+const VIDEOS_DIRECTORY: &str = "Videos";
+/// The directory of this program's clips among the videos.
+const CLIPS_DIRECTORY: &str = "ReplayTrace";
+/// What the name of a clip file ends in.
+const EXTENSION: &str = "mp4";
 
 /// What the name of a file starts with while it is being written. The dot hides it from file
 /// managers, which would show half a clip otherwise.
 const PARTIAL_PREFIX: &str = ".";
 /// What the name of a file ends in while it is being written.
 const PARTIAL_SUFFIX: &str = ".part";
+
+/// Returns where the clip of `source` that was saved at `time` goes, and creates the directory
+/// for it: `~/Videos/ReplayTrace/<source>/<date> <time>.mp4`.
+///
+/// The time is written with dots, because a colon is not allowed in a file name on the file
+/// systems of Windows, where clips end up when they are shared.
+#[expect(dead_code, reason = "for saving, which a later commit adds")]
+pub(crate) fn clip_path(source: &str, time: LocalTime) -> io::Result<PathBuf> {
+    let home = env::var_os(HOME_DIRECTORY)
+        .ok_or_else(|| io::Error::other(format!("{HOME_DIRECTORY} is not set")))?;
+    let mut path = PathBuf::from(home);
+    path.extend([VIDEOS_DIRECTORY, CLIPS_DIRECTORY, source]);
+    fs::create_dir_all(&path)?;
+
+    path.push(file_name(time));
+    Ok(path)
+}
+
+/// Returns the name of a clip saved at `time`.
+fn file_name(time: LocalTime) -> String {
+    let LocalTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    } = time;
+    format!("{year:04}-{month:02}-{day:02} {hour:02}.{minute:02}.{second:02}.{EXTENSION}")
+}
 
 /// A clip file that is being written.
 ///
@@ -96,7 +142,6 @@ mod tests {
     #![expect(clippy::unwrap_used, reason = "a failed test may panic")]
 
     use core::time::Duration;
-    use std::env;
 
     use super::*;
     use crate::mp4::Sample;
@@ -187,5 +232,19 @@ mod tests {
 
         assert!(result.is_err());
         assert!(scratch.files().is_empty());
+    }
+
+    #[test]
+    fn given_a_time_when_a_clip_is_named_then_the_name_sorts_by_date_and_has_no_colon() {
+        let time = LocalTime {
+            year: 2026,
+            month: 3,
+            day: 7,
+            hour: 9,
+            minute: 5,
+            second: 0,
+        };
+
+        assert_eq!(file_name(time), "2026-03-07 09.05.00.mp4");
     }
 }

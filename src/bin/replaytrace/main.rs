@@ -12,18 +12,20 @@
 //! - `check_encode`: the command. Forbids `unsafe`.
 //! - `cli`: the command line. Forbids `unsafe`.
 //! - `h264`: finding NAL units in a byte stream and repacking them. Forbids `unsafe`.
+//! - `localtime`: the local time of day, by the one `unsafe` call outside `vulkan`.
 //! - `mp4`: the file writer. Forbids `unsafe`.
-//! - `output`: clip files and how they are written whole. Forbids `unsafe`.
+//! - `output`: clip files, their names and how they are written whole. Forbids `unsafe`.
 //! - `pattern`: the test pattern. Forbids `unsafe`.
 //! - `ring`: the encoded video, held in memory that is reserved once. Forbids `unsafe`.
 //! - `stream`: the properties of the video stream. Forbids `unsafe`.
-//! - `vulkan`: the GPU and the encoder. All `unsafe` code lives there.
+//! - `vulkan`: the GPU and the encoder. All other `unsafe` code lives there.
 
 #![deny(unsafe_code)]
 
 mod check_encode;
 mod cli;
 mod h264;
+mod localtime;
 mod mp4;
 mod output;
 mod pattern;
