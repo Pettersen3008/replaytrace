@@ -8,6 +8,7 @@
 //! - `clip`: the encoded video, held in memory until it is written. Forbids `unsafe`.
 //! - `h264`: finding NAL units in a byte stream and repacking them. Forbids `unsafe`.
 //! - `mp4`: the file writer. Forbids `unsafe`.
+//! - `pattern`: the test pattern. Forbids `unsafe`.
 //! - `stream`: the properties of the video stream. Forbids `unsafe`.
 
 #![deny(unsafe_code)]
@@ -16,6 +17,7 @@ mod cli;
 mod clip;
 mod h264;
 mod mp4;
+mod pattern;
 mod stream;
 
 use std::{
