@@ -125,9 +125,19 @@ const COLOR_TYPE_NCLX: &[u8; 4] = b"nclx";
 /// Position of `full_range_flag` in its byte. The seven bits below it are reserved.
 const FULL_RANGE_SHIFT: u32 = 7;
 
-/// `first_chunk` and `sample_description_index` of `stsc`, both counted from one, and the number
-/// of chunks (part 12 clause 8.7.4).
+/// The `entry_count` of a table with a single entry, and the number of that entry where
+/// entries are counted from one. The file has one data reference (part 12 clause 8.7.2), one
+/// sample description (clause 8.5.2) and one chunk (clauses 8.7.4 and 8.7.5).
 const FIRST_AND_ONLY: u32 = 1;
+/// The number of the first sample: samples are counted from one (part 12 clause 8.6.2).
+const FIRST_SAMPLE_NUMBER: u32 = 1;
+
+/// The `pre_defined` words that end `mvhd` (part 12 clause 8.2.2).
+const MOVIE_HEADER_PRE_DEFINED_WORDS: usize = 6;
+/// The `reserved` words of `hdlr` (part 12 clause 8.4.3).
+const HANDLER_RESERVED_WORDS: usize = 3;
+/// The components of `opcolor` in `vmhd`: red, green and blue (part 12 clause 12.1.2).
+const OPCOLOR_COMPONENTS: usize = 3;
 
 // A visual sample entry holds each side of the picture in 16 bits.
 const _: () = assert!(stream::WIDTH <= u16::MAX as u32, "the width does not fit");
@@ -320,7 +330,7 @@ fn movie_header(out: &mut Vec<u8>, duration: u32) -> io::Result<()> {
         for element in UNITY_MATRIX {
             put_u32(out, element);
         }
-        for _pre_defined in 0..6 {
+        for _pre_defined in 0..MOVIE_HEADER_PRE_DEFINED_WORDS {
             put_u32(out, 0);
         }
         put_u32(out, TRACK_ID + 1); // next_track_ID
@@ -369,7 +379,7 @@ fn handler(out: &mut Vec<u8>) -> io::Result<()> {
     full_box(out, b"hdlr", 0, |out| {
         put_u32(out, 0); // pre_defined
         out.extend_from_slice(HANDLER_VIDEO);
-        for _reserved in 0..3 {
+        for _reserved in 0..HANDLER_RESERVED_WORDS {
             put_u32(out, 0);
         }
         out.extend_from_slice(HANDLER_NAME);
@@ -381,7 +391,7 @@ fn handler(out: &mut Vec<u8>) -> io::Result<()> {
 fn video_media_header(out: &mut Vec<u8>) -> io::Result<()> {
     full_box(out, b"vmhd", VIDEO_MEDIA_HEADER_FLAGS, |out| {
         put_u16(out, 0); // graphicsmode: copy
-        for _opcolor in 0..3 {
+        for _opcolor in 0..OPCOLOR_COMPONENTS {
             put_u16(out, 0);
         }
         Ok(())
@@ -392,7 +402,7 @@ fn video_media_header(out: &mut Vec<u8>) -> io::Result<()> {
 fn data_information(out: &mut Vec<u8>) -> io::Result<()> {
     boxed(out, b"dinf", |out| {
         full_box(out, b"dref", 0, |out| {
-            put_u32(out, 1); // entry_count
+            put_u32(out, FIRST_AND_ONLY); // entry_count
             full_box(out, b"url ", DATA_IN_THIS_FILE, |_| Ok(()))
         })
     })
@@ -401,7 +411,7 @@ fn data_information(out: &mut Vec<u8>) -> io::Result<()> {
 /// `stsd` with the `avc1` sample entry, part 12 clauses 8.5.2 and 12.1.3, part 15 clause 5.4.2.
 fn sample_description(out: &mut Vec<u8>, track: &Track<'_>) -> io::Result<()> {
     full_box(out, b"stsd", 0, |out| {
-        put_u32(out, 1); // entry_count
+        put_u32(out, FIRST_AND_ONLY); // entry_count
         boxed(out, b"avc1", |out| {
             out.extend_from_slice(&[0; SAMPLE_ENTRY_RESERVED]);
             put_u16(out, DATA_REFERENCE_INDEX);
@@ -487,7 +497,7 @@ fn sync_samples(out: &mut Vec<u8>, samples: &[Sample]) -> io::Result<()> {
             out,
             u32::try_from(sync_count).map_err(|_| too_many_samples())?,
         );
-        for (number, sample) in (1_u32..).zip(samples) {
+        for (number, sample) in (FIRST_SAMPLE_NUMBER..).zip(samples) {
             if sample.is_sync {
                 put_u32(out, number);
             }
