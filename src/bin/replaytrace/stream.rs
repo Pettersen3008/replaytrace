@@ -7,6 +7,10 @@
 
 #![forbid(unsafe_code)]
 
+use core::time::Duration;
+
+/// Nanoseconds in a second.
+const NANOS_PER_SECOND: u64 = 1_000_000_000;
 /// Milliseconds in a second.
 const MILLIS_PER_SECOND: u64 = 1000;
 /// Bits in a byte, for turning a bitrate into a size.
@@ -19,6 +23,9 @@ pub(crate) const HEIGHT: u32 = 1440;
 
 /// Pictures per second.
 pub(crate) const FRAMES_PER_SECOND: u32 = 60;
+/// How long a picture is shown, to the nanosecond below.
+pub(crate) const FRAME_TIME: Duration =
+    Duration::from_nanos(NANOS_PER_SECOND / FRAMES_PER_SECOND as u64);
 
 /// Every this many pictures, one is an IDR picture, which decodes without the ones before it.
 ///

@@ -91,10 +91,6 @@ pub(crate) struct LocalTime {
 
 impl LocalTime {
     /// Returns the local time at `time`, or `None` if the C library cannot tell it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for saving, which a later commit adds")
-    )]
     pub(crate) fn at(time: SystemTime) -> Option<Self> {
         let seconds = time.duration_since(UNIX_EPOCH).ok()?.as_secs();
         let seconds = TimeT::try_from(seconds).ok()?;

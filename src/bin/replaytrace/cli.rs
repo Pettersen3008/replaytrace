@@ -19,6 +19,15 @@ pub(crate) const USAGE: &str = "\
 Usage: replaytrace <command>
 
 Commands:
+  recorder --test-pattern
+      Record until stopped and keep the last two minutes in memory. Games cannot be
+      recorded yet, so the pictures are those of a test pattern.
+  save [SECONDS]
+      Have the recorder write the last SECONDS seconds to a file in
+      ~/Videos/ReplayTrace. Without SECONDS it is the last 30, and saving again within
+      4 seconds makes the same clip longer: one minute, then two.
+  status
+      Print how many pictures the recorder has encoded and how many it holds.
   check-encode [--seconds N] [--out FILE]
       Encode a test pattern on the GPU and write it as an MP4 file, to check that this
       machine can record. N is 10 unless given, FILE is replaytrace-check.mp4.
@@ -43,6 +52,15 @@ const DEFAULT_OUT: &str = "replaytrace-check.mp4";
 pub(crate) enum Command {
     /// Print [`USAGE`].
     Help,
+    /// Record until stopped.
+    Recorder {
+        /// Whether to record the test pattern.
+        test_pattern: bool,
+    },
+    /// Have the recorder write a clip of this many seconds, or of the length it chooses.
+    Save(Option<u32>),
+    /// Print how the recording goes.
+    Status,
     /// Encode the test pattern for `seconds` and write it to `out`.
     CheckEncode {
         /// Length of the clip.
@@ -58,9 +76,45 @@ pub(crate) enum Command {
 pub(crate) fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let command = arguments.next().ok_or("no command given")?;
     match command.to_str() {
+        Some("recorder") => recorder(arguments),
+        Some("save") => save(arguments),
+        Some("status") => match arguments.next() {
+            None => Ok(Command::Status),
+            Some(extra) => Err(format!("status takes no argument, got {}", extra.display())),
+        },
         Some("check-encode") => check_encode(arguments),
         Some("-h" | "--help" | "help") => Ok(Command::Help),
         _ => Err(format!("unknown command {}", command.display())),
+    }
+}
+
+/// Reads the options of `recorder`.
+fn recorder(options: impl Iterator<Item = OsString>) -> Result<Command, String> {
+    let mut test_pattern = false;
+    for option in options {
+        match option.to_str() {
+            Some("--test-pattern") => test_pattern = true,
+            _ => return Err(format!("unknown option {}", option.display())),
+        }
+    }
+    Ok(Command::Recorder { test_pattern })
+}
+
+/// Reads the argument of `save`.
+fn save(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, String> {
+    let seconds = match arguments.next() {
+        Some(seconds) => Some(
+            seconds
+                .to_str()
+                .and_then(|text| text.parse().ok())
+                .filter(|&seconds: &u32| seconds > 0)
+                .ok_or("save takes a whole number of seconds above 0")?,
+        ),
+        None => None,
+    };
+    match arguments.next() {
+        None => Ok(Command::Save(seconds)),
+        Some(extra) => Err(format!("save takes one argument, got {}", extra.display())),
     }
 }
 
@@ -143,6 +197,36 @@ mod tests {
     fn given_an_unknown_command_or_option_when_parsed_then_it_is_refused() {
         assert!(parse_words(&["record"]).is_err());
         assert!(parse_words(&["check-encode", "--fast"]).is_err());
+        assert!(parse_words(&["recorder", "--game"]).is_err());
+        assert!(parse_words(&["status", "now"]).is_err());
         assert!(parse_words(&[]).is_err());
+    }
+
+    #[test]
+    fn given_the_recorder_command_when_parsed_then_it_tells_whether_a_source_was_named() {
+        assert_eq!(
+            parse_words(&["recorder", "--test-pattern"]),
+            Ok(Command::Recorder { test_pattern: true })
+        );
+        assert_eq!(
+            parse_words(&["recorder"]),
+            Ok(Command::Recorder {
+                test_pattern: false
+            })
+        );
+    }
+
+    #[test]
+    fn given_save_with_and_without_a_length_when_parsed_then_the_length_is_taken_if_there() {
+        assert_eq!(parse_words(&["save"]), Ok(Command::Save(None)));
+        assert_eq!(parse_words(&["save", "120"]), Ok(Command::Save(Some(120))));
+    }
+
+    #[test]
+    fn given_save_with_a_length_that_is_no_number_above_zero_when_parsed_then_it_is_refused() {
+        for seconds in ["0", "-5", "half", "1.5"] {
+            assert!(parse_words(&["save", seconds]).is_err());
+        }
+        assert!(parse_words(&["save", "30", "60"]).is_err());
     }
 }

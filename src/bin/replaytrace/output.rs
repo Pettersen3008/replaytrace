@@ -49,7 +49,6 @@ const PARTIAL_SUFFIX: &str = ".part";
 ///
 /// The time is written with dots, because a colon is not allowed in a file name on the file
 /// systems of Windows, where clips end up when they are shared.
-#[expect(dead_code, reason = "for saving, which a later commit adds")]
 pub(crate) fn clip_path(source: &str, time: LocalTime) -> io::Result<PathBuf> {
     let home = env::var_os(HOME_DIRECTORY)
         .ok_or_else(|| io::Error::other(format!("{HOME_DIRECTORY} is not set")))?;

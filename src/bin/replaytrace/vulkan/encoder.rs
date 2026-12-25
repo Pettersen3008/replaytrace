@@ -646,7 +646,6 @@ impl Encoder {
     ///
     /// A stream that lost a picture after it was encoded needs one: the pictures after the lost
     /// one are predicted from it, and a decoder that never got it cannot follow them.
-    #[expect(dead_code, reason = "for the recorder, which a later commit adds")]
     pub(crate) fn request_keyframe(&mut self) {
         // INVARIANT: An IDR picture may stand anywhere in a stream.
         self.position = self.position.at_keyframe();

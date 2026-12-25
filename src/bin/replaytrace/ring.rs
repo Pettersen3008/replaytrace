@@ -304,10 +304,6 @@ impl Ring {
     /// Returns whether there is a block the ring can start to write.
     ///
     /// After [`Error::Dry`] it tells when it is worth offering a picture again.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the recorder, which a later commit adds")
-    )]
     pub(crate) fn has_free_block(&self) -> bool {
         self.retired.iter().any(|&block| self.is_free(block))
     }
@@ -381,19 +377,11 @@ impl Ring {
     }
 
     /// Returns how many pictures the ring holds.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the recorder, which a later commit adds")
-    )]
     pub(crate) fn pictures(&self) -> usize {
         self.packets.len()
     }
 
     /// Returns the time from the first picture in the ring to the last.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the recorder, which a later commit adds")
-    )]
     pub(crate) fn span(&self) -> Duration {
         match (self.packets.front(), self.packets.back()) {
             (Some(first), Some(last)) => last.timestamp.saturating_sub(first.timestamp),
@@ -402,10 +390,6 @@ impl Ring {
     }
 
     /// Returns how many blocks hold pictures of the ring.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the recorder, which a later commit adds")
-    )]
     pub(crate) fn blocks_in_use(&self) -> usize {
         self.in_use.len()
     }
@@ -449,10 +433,6 @@ impl Tail {
     /// `point`: the last keyframe at or before it.
     ///
     /// If the tail does not reach back to `point`, that is its first picture.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the recorder, which a later commit adds")
-    )]
     pub(crate) fn start_at(&self, point: Duration) -> usize {
         self.samples
             .iter()
