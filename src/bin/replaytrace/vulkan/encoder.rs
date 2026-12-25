@@ -82,6 +82,9 @@ const REFERENCE_LIST_LEN: usize = 32;
 /// (H.264 clause 8.2.1.3): a frame is two fields, each with a count of its own.
 const ORDER_COUNTS_PER_FRAME: u32 = 2;
 
+/// How many values `idr_pic_id` has: H.264 clause 7.4.3 gives it the range 0 to 65535.
+const IDR_PIC_IDS: u64 = 65536;
+
 /// The query that reports where the driver put a picture's bytes, and its only query pool entry.
 const FEEDBACK_QUERY: u32 = 0;
 
@@ -562,8 +565,10 @@ pub(crate) struct EncodedFrame<'a> {
 pub(crate) struct Encoder {
     objects: Objects,
     tuning: vk::VideoEncodeTuningModeKHR,
-    /// The number of the next picture.
-    frame: u32,
+    /// The number of the next picture. At 60 pictures a second, 64 bits last ten thousand
+    /// million years, where 32 would run out in the third year of a recorder left running.
+    /// What H.264 stores in fewer bits is derived from it where the picture is described.
+    frame: u64,
     // Dropped last, after `Drop` destroyed `objects`.
     gpu: Gpu,
 }
@@ -687,8 +692,8 @@ impl Encoder {
 
     /// Returns the slot that holds the decoded form of picture `frame`: the slots take turns,
     /// so that a picture is written to the slot its predecessor does not occupy.
-    const fn slot(frame: u32) -> u8 {
-        (frame % DPB_SLOTS) as u8
+    const fn slot(frame: u64) -> u8 {
+        (frame % DPB_SLOTS as u64) as u8
     }
 
     /// Copies the picture from the staging buffer to the source image, and waits for it.
@@ -767,12 +772,12 @@ impl Encoder {
         };
 
         let is_first = self.frame == 0;
-        let since_idr = self.frame % stream::IDR_PERIOD;
+        let since_idr = since_idr(self.frame);
         let is_idr = is_idr(self.frame);
         let setup_slot = Self::slot(self.frame);
-        // Only a picture after the first is predicted, so the subtraction does not wrap where
-        // its result is used.
-        let reference_slot = Self::slot(self.frame.wrapping_sub(1));
+        // The first picture has none before it, and is not predicted: for it the slot named
+        // here is not used.
+        let reference_slot = Self::slot(self.frame.saturating_sub(1));
 
         // The decoded form of this picture, which the next one is predicted from, and that of
         // the picture before, which this one is predicted from unless a decoder may start here.
@@ -890,9 +895,7 @@ impl Encoder {
             flags: picture_flags,
             seq_parameter_set_id: session::PARAMETER_SET_ID,
             pic_parameter_set_id: session::PARAMETER_SET_ID,
-            // Tells two IDR pictures in a row apart (H.264 clause 7.4.3), which these never
-            // are, so it may wrap.
-            idr_pic_id: (self.frame / stream::IDR_PERIOD) as u16,
+            idr_pic_id: idr_pic_id(self.frame),
             primary_pic_type: picture_type(since_idr),
             frame_num: since_idr,
             PicOrderCnt: order_count(since_idr),
@@ -1041,10 +1044,26 @@ impl Drop for Encoder {
     }
 }
 
+/// Returns how many pictures of the stream lie between picture `frame` and the IDR picture it
+/// follows, itself included: 0 for an IDR picture.
+const fn since_idr(frame: u64) -> u32 {
+    // The remainder is below the IDR period, which is a `u32`.
+    (frame % stream::IDR_PERIOD as u64) as u32
+}
+
 /// Returns whether picture `frame` of the stream is an IDR picture, at which a decoder can
 /// start.
-const fn is_idr(frame: u32) -> bool {
-    frame.is_multiple_of(stream::IDR_PERIOD)
+const fn is_idr(frame: u64) -> bool {
+    since_idr(frame) == 0
+}
+
+/// Returns the `idr_pic_id` of the IDR picture that picture `frame` of the stream is or
+/// follows.
+///
+/// The identifier tells two IDR pictures in a row apart (H.264 clause 7.4.3), which these never
+/// are, so counting them and starting over when the values run out is enough.
+const fn idr_pic_id(frame: u64) -> u16 {
+    ((frame / stream::IDR_PERIOD as u64) % IDR_PIC_IDS) as u16
 }
 
 /// Returns the type of the picture that comes `since_idr` pictures after an IDR picture.
@@ -1077,5 +1096,34 @@ const fn reference_info(since_idr: u32) -> StdVideoEncodeH264ReferenceInfo {
         long_term_pic_num: 0,
         long_term_frame_idx: 0,
         temporal_id: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_more_pictures_than_32_bits_count_when_the_next_is_described_then_the_stream_goes_on() {
+        let period = u64::from(stream::IDR_PERIOD);
+        let last_of_a_period = (u64::from(u32::MAX) + 1).next_multiple_of(period) - 1;
+
+        assert_eq!(since_idr(last_of_a_period), stream::IDR_PERIOD - 1);
+        assert_eq!(since_idr(last_of_a_period + 1), 0);
+        assert!(is_idr(last_of_a_period + 1));
+        assert_ne!(
+            Encoder::slot(last_of_a_period),
+            Encoder::slot(last_of_a_period + 1)
+        );
+    }
+
+    #[test]
+    fn given_more_idr_pictures_than_identifiers_when_one_is_numbered_then_the_numbers_start_over() {
+        let period = u64::from(stream::IDR_PERIOD);
+
+        assert_eq!(idr_pic_id(0), 0);
+        assert_eq!(idr_pic_id(period), 1);
+        assert_eq!(idr_pic_id(IDR_PIC_IDS * period - 1), u16::MAX);
+        assert_eq!(idr_pic_id(IDR_PIC_IDS * period), 0);
     }
 }
