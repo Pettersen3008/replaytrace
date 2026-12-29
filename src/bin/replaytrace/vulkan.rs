@@ -25,7 +25,10 @@ use core::fmt;
 
 use ash::vk;
 
-pub(crate) use encoder::Encoder;
+pub(crate) use encoder::{
+    BITSTREAM_BYTES,
+    Encoder, //
+};
 
 /// Why the encoder could not be set up, or could not encode.
 #[derive(Debug)]

@@ -64,7 +64,9 @@ const MAX_MACROBLOCK_BYTES: u64 = 3200 / 8;
 /// The size of the buffer a picture is encoded into, before alignment: room for the largest
 /// picture the standard allows. The rate control keeps pictures far below it, and the driver
 /// reports a picture that does not fit, which [`Encoder::encode`] turns into an error.
-const BITSTREAM_BYTES: u64 = (stream::WIDTH / session::MACROBLOCK) as u64
+///
+/// Whoever stores pictures sizes its memory by this: no picture is larger.
+pub(crate) const BITSTREAM_BYTES: u64 = (stream::WIDTH / session::MACROBLOCK) as u64
     * (stream::HEIGHT / session::MACROBLOCK) as u64
     * MAX_MACROBLOCK_BYTES;
 
@@ -562,13 +564,16 @@ pub(crate) struct EncodedFrame<'a> {
 /// - `objects` is filled on `gpu`, from the moment the value exists until it is dropped.
 /// - Nothing the encoder submitted is running on the GPU between two calls of its methods.
 /// - `frame` pictures have been encoded, each into the slot [`Encoder::slot`] gives for it.
+/// - `position` is where the next picture stands in the stream those pictures form.
 pub(crate) struct Encoder {
     objects: Objects,
     tuning: vk::VideoEncodeTuningModeKHR,
     /// The number of the next picture. At 60 pictures a second, 64 bits last ten thousand
     /// million years, where 32 would run out in the third year of a recorder left running.
-    /// What H.264 stores in fewer bits is derived from it where the picture is described.
     frame: u64,
+    /// Where the next picture stands among the groups of pictures. What H.264 stores of a
+    /// picture's place in the stream is derived from it where the picture is described.
+    position: Position,
     // Dropped last, after `Drop` destroyed `objects`.
     gpu: Gpu,
 }
@@ -596,11 +601,12 @@ impl Encoder {
         }
 
         // INVARIANT: The objects were filled on `gpu` just now, nothing was submitted, and no
-        // picture was encoded.
+        // picture was encoded, so the next one starts the stream.
         Ok(Self {
             objects,
             tuning,
             frame: 0,
+            position: Position::START,
             gpu,
         })
     }
@@ -634,6 +640,15 @@ impl Encoder {
         // not touch them now, and the mutable borrow keeps `encode` from submitting anything
         // while the slice is used.
         unsafe { slice::from_raw_parts_mut(staging.mapped.as_ptr(), staging.size) }
+    }
+
+    /// Makes the next picture an IDR picture, whatever its turn would have been.
+    ///
+    /// A stream that lost a picture after it was encoded needs one: the pictures after the lost
+    /// one are predicted from it, and a decoder that never got it cannot follow them.
+    pub(crate) fn request_keyframe(&mut self) {
+        // INVARIANT: An IDR picture may stand anywhere in a stream.
+        self.position = self.position.at_keyframe();
     }
 
     /// Encodes the picture in [`Encoder::pixels`] as the next picture of the stream.
@@ -673,9 +688,11 @@ impl Encoder {
                 self.gpu.name, self.frame, feedback.status
             )));
         }
-        let is_idr = is_idr(self.frame);
-        // INVARIANT: The picture is encoded, into the slot `slot` gives for it.
+        let is_idr = self.position.is_idr();
+        // INVARIANT: The picture is encoded, into the slot `slot` gives for it, and the next
+        // one follows it in the stream.
         self.frame += 1;
+        self.position = self.position.after_picture();
 
         // SAFETY: By the invariant of `HostBuffer` the pointer is to `size` initialised bytes
         // that stay mapped while the encoder lives, and the range was checked to lie within
@@ -772,8 +789,8 @@ impl Encoder {
         };
 
         let is_first = self.frame == 0;
-        let since_idr = since_idr(self.frame);
-        let is_idr = is_idr(self.frame);
+        let since_idr = self.position.since_idr;
+        let is_idr = self.position.is_idr();
         let setup_slot = Self::slot(self.frame);
         // The first picture has none before it, and is not predicted: for it the slot named
         // here is not used.
@@ -895,7 +912,7 @@ impl Encoder {
             flags: picture_flags,
             seq_parameter_set_id: session::PARAMETER_SET_ID,
             pic_parameter_set_id: session::PARAMETER_SET_ID,
-            idr_pic_id: idr_pic_id(self.frame),
+            idr_pic_id: self.position.idr_pic_id(),
             primary_pic_type: picture_type(since_idr),
             frame_num: since_idr,
             PicOrderCnt: order_count(since_idr),
@@ -1044,26 +1061,62 @@ impl Drop for Encoder {
     }
 }
 
-/// Returns how many pictures of the stream lie between picture `frame` and the IDR picture it
-/// follows, itself included: 0 for an IDR picture.
-const fn since_idr(frame: u64) -> u32 {
-    // The remainder is below the IDR period, which is a `u32`.
-    (frame % stream::IDR_PERIOD as u64) as u32
-}
-
-/// Returns whether picture `frame` of the stream is an IDR picture, at which a decoder can
-/// start.
-const fn is_idr(frame: u64) -> bool {
-    since_idr(frame) == 0
-}
-
-/// Returns the `idr_pic_id` of the IDR picture that picture `frame` of the stream is or
-/// follows.
+/// Where a picture stands among the groups of pictures of the stream.
 ///
-/// The identifier tells two IDR pictures in a row apart (H.264 clause 7.4.3), which these never
-/// are, so counting them and starting over when the values run out is enough.
-const fn idr_pic_id(frame: u64) -> u16 {
-    ((frame / stream::IDR_PERIOD as u64) % IDR_PIC_IDS) as u16
+/// A group is an IDR picture, at which a decoder can start, and the pictures that follow it up
+/// to the next one. A group lasts [`stream::IDR_PERIOD`] pictures unless a keyframe is asked
+/// for earlier.
+///
+/// # Invariants
+///
+/// `since_idr` is below [`stream::IDR_PERIOD`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Position {
+    /// How many pictures lie between the picture and the IDR picture it follows, the IDR
+    /// picture included: 0 for an IDR picture. It is the picture's `frame_num` (H.264 clause
+    /// 7.4.3), because every picture is a reference.
+    since_idr: u32,
+    /// How many IDR pictures the stream holds before the picture.
+    idr_pictures: u64,
+}
+
+impl Position {
+    /// The first picture of a stream.
+    const START: Self = Self {
+        since_idr: 0,
+        idr_pictures: 0,
+    };
+
+    /// Returns whether the picture is an IDR picture.
+    const fn is_idr(self) -> bool {
+        self.since_idr == 0
+    }
+
+    /// Returns the `idr_pic_id` of the picture, if it is an IDR picture.
+    ///
+    /// The identifier tells two IDR pictures in a row apart (H.264 clause 7.4.3). Counting the
+    /// IDR pictures and starting over when the values run out gives neighbours different ones.
+    const fn idr_pic_id(self) -> u16 {
+        (self.idr_pictures % IDR_PIC_IDS) as u16
+    }
+
+    /// Returns where the picture after this one stands.
+    const fn after_picture(self) -> Self {
+        // INVARIANT: The remainder is below the period.
+        Self {
+            since_idr: (self.since_idr + 1) % stream::IDR_PERIOD,
+            idr_pictures: self.idr_pictures + self.is_idr() as u64,
+        }
+    }
+
+    /// Returns the position of an IDR picture that takes the place of this picture.
+    const fn at_keyframe(self) -> Self {
+        // INVARIANT: 0 is below the period.
+        Self {
+            since_idr: 0,
+            ..self
+        }
+    }
 }
 
 /// Returns the type of the picture that comes `since_idr` pictures after an IDR picture.
@@ -1103,27 +1156,70 @@ const fn reference_info(since_idr: u32) -> StdVideoEncodeH264ReferenceInfo {
 mod tests {
     use super::*;
 
-    #[test]
-    fn given_more_pictures_than_32_bits_count_when_the_next_is_described_then_the_stream_goes_on() {
-        let period = u64::from(stream::IDR_PERIOD);
-        let last_of_a_period = (u64::from(u32::MAX) + 1).next_multiple_of(period) - 1;
+    /// Returns where the picture `pictures` after `position` stands.
+    fn advanced(mut position: Position, pictures: u64) -> Position {
+        for _ in 0..pictures {
+            position = position.after_picture();
+        }
+        position
+    }
 
-        assert_eq!(since_idr(last_of_a_period), stream::IDR_PERIOD - 1);
-        assert_eq!(since_idr(last_of_a_period + 1), 0);
-        assert!(is_idr(last_of_a_period + 1));
-        assert_ne!(
-            Encoder::slot(last_of_a_period),
-            Encoder::slot(last_of_a_period + 1)
-        );
+    #[test]
+    fn given_a_full_group_when_the_next_picture_comes_then_it_is_an_idr_picture() {
+        let last_of_group = advanced(Position::START, u64::from(stream::IDR_PERIOD) - 1);
+
+        assert!(!last_of_group.is_idr());
+        assert_eq!(last_of_group.since_idr, stream::IDR_PERIOD - 1);
+        let next = last_of_group.after_picture();
+        assert!(next.is_idr());
+        assert_eq!(next.idr_pic_id(), 1);
+    }
+
+    #[test]
+    fn given_a_keyframe_asked_for_mid_group_when_it_comes_then_a_whole_group_follows_it() {
+        let mid_group = advanced(Position::START, 10);
+
+        let keyframe = mid_group.at_keyframe();
+
+        assert!(keyframe.is_idr());
+        assert_eq!(keyframe.idr_pic_id(), 1);
+        let last_of_group = advanced(keyframe, u64::from(stream::IDR_PERIOD) - 1);
+        assert!(!last_of_group.is_idr());
+        assert!(last_of_group.after_picture().is_idr());
+    }
+
+    #[test]
+    fn given_two_keyframes_in_a_row_when_numbered_then_their_identifiers_differ() {
+        let first = Position::START;
+
+        let second = first.after_picture().at_keyframe();
+
+        assert!(first.is_idr() && second.is_idr());
+        assert_ne!(first.idr_pic_id(), second.idr_pic_id());
     }
 
     #[test]
     fn given_more_idr_pictures_than_identifiers_when_one_is_numbered_then_the_numbers_start_over() {
-        let period = u64::from(stream::IDR_PERIOD);
+        let numbered = |idr_pictures| {
+            Position {
+                since_idr: 0,
+                idr_pictures,
+            }
+            .idr_pic_id()
+        };
 
-        assert_eq!(idr_pic_id(0), 0);
-        assert_eq!(idr_pic_id(period), 1);
-        assert_eq!(idr_pic_id(IDR_PIC_IDS * period - 1), u16::MAX);
-        assert_eq!(idr_pic_id(IDR_PIC_IDS * period), 0);
+        assert_eq!(numbered(IDR_PIC_IDS - 1), u16::MAX);
+        assert_eq!(numbered(IDR_PIC_IDS), 0);
+    }
+
+    #[test]
+    fn given_more_pictures_than_32_bits_count_when_the_next_is_stored_then_the_slots_still_alternate()
+     {
+        let beyond_32_bits = u64::from(u32::MAX);
+
+        assert_ne!(
+            Encoder::slot(beyond_32_bits),
+            Encoder::slot(beyond_32_bits + 1)
+        );
     }
 }

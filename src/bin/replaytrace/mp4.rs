@@ -162,9 +162,10 @@ pub(crate) struct Track<'a> {
     pub(crate) pps: &'a [u8],
     /// The pictures in decoding order, which is also the order they are shown in.
     pub(crate) samples: &'a [Sample],
-    /// The bytes of all samples back to back, each sample a run of NAL units behind their
-    /// lengths of [`h264::LENGTH_SIZE`] bytes.
-    pub(crate) data: &'a [u8],
+    /// The bytes of all samples in order, each sample a run of NAL units behind their lengths
+    /// of [`h264::LENGTH_SIZE`] bytes. They come in as many pieces as they lie in memory, and
+    /// where one piece ends and the next begins says nothing about the samples.
+    pub(crate) data: &'a [&'a [u8]],
     /// When the last picture stops being shown, on the clock of the timestamps.
     pub(crate) end: Duration,
 }
@@ -227,7 +228,8 @@ pub(crate) fn write(track: &Track<'_>, out: &mut impl Write) -> io::Result<()> {
         .iter()
         .map(|sample| u64::from(sample.size))
         .sum();
-    if sample_bytes != track.data.len() as u64 {
+    let data_bytes: u64 = track.data.iter().map(|piece| piece.len() as u64).sum();
+    if sample_bytes != data_bytes {
         return Err(invalid("the sample sizes do not add up to the data"));
     }
     let timing = Timing::of(track)?;
@@ -257,7 +259,7 @@ pub(crate) fn write(track: &Track<'_>, out: &mut impl Write) -> io::Result<()> {
     out.write_all(&file_type)?;
     out.write_all(&movie)?;
     out.write_all(&data_header)?;
-    out.write_all(track.data)
+    track.data.iter().try_for_each(|piece| out.write_all(piece))
 }
 
 /// Returns the header of an `mdat` box for `payload` bytes of samples, or an error if they are
@@ -601,6 +603,8 @@ mod tests {
     const PPS: [u8; 2] = [0x68, 0xEE];
     /// The bytes of three samples of two, three and one byte.
     const DATA: [u8; 6] = [1, 2, 3, 4, 5, 6];
+    /// Where the tests cut [`DATA`] in two: in the middle of the second sample.
+    const DATA_CUT: usize = 4;
 
     fn sample(millis: u64, size: u32, is_sync: bool) -> Sample {
         Sample {
@@ -612,11 +616,12 @@ mod tests {
 
     fn file(samples: &[Sample], end: Duration) -> io::Result<Vec<u8>> {
         let mut file = Vec::new();
+        let (head, tail) = DATA.split_at(DATA_CUT);
         let track = Track {
             sps: &SPS,
             pps: &PPS,
             samples,
-            data: &DATA,
+            data: &[head, tail],
             end,
         };
         write(&track, &mut file).map(|()| file)
